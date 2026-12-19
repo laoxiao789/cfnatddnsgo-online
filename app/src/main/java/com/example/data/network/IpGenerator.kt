@@ -13,18 +13,36 @@ object IpGenerator {
             .filter { it.isNotEmpty() && !it.startsWith("#") }
     }
 
+    /**
+     * Weighted random IPv4 generation:
+     * 1) Merge overlapping/duplicate CIDR ranges (crucial for MERGED/BGP modes).
+     * 2) Sample strictly proportional to each interval's true IP count so large
+     *    official ranges like 172.64.0.0/13 are never drowned out by tiny ranges.
+     */
     fun getRandomIPv4s(cidrs: List<String>, count: Int = 500): List<String> {
-        val ips = mutableSetOf<String>()
-        val parsedRanges = cidrs.mapNotNull { parseIpv4Cidr(it) }
-        if (parsedRanges.isEmpty()) return emptyList()
+        val rawRanges = cidrs.mapNotNull { parseIpv4Cidr(it) }
+        if (rawRanges.isEmpty()) return emptyList()
 
+        val merged = mergeIpv4Ranges(rawRanges)
+        val prefixSums = LongArray(merged.size)
+        var totalIps = 0L
+        for (i in merged.indices) {
+            totalIps += merged[i].count
+            prefixSums[i] = totalIps
+        }
+        if (totalIps <= 0L) return emptyList()
+
+        val target = count.toLong().coerceAtMost(totalIps).toInt()
+        val ips = mutableSetOf<String>()
         var attempts = 0
-        val maxAttempts = count * 10
-        while (ips.size < count && attempts < maxAttempts) {
+        val maxAttempts = target * 10
+        while (ips.size < target && attempts < maxAttempts) {
             attempts++
-            val range = parsedRanges[random.nextInt(parsedRanges.size)]
-            val ipLong = range.startLong + (random.nextLong() and Long.MAX_VALUE) % range.count
-            ips.add(longToIpv4(ipLong))
+            val pick = (random.nextLong() and Long.MAX_VALUE) % totalIps
+            val idx = findIntervalIndex(prefixSums, pick)
+            val range = merged[idx]
+            val offset = if (idx == 0) pick else pick - prefixSums[idx - 1]
+            ips.add(longToIpv4(range.startLong + offset))
         }
         return ips.toList()
     }
@@ -70,17 +88,54 @@ object IpGenerator {
         return ips.toList()
     }
 
-    data class Ipv4CidrRange(val startLong: Long, val count: Long)
+    data class Ipv4CidrRange(val startLong: Long, val count: Long) {
+        val endLong: Long get() = startLong + count - 1L
+    }
+
+    private fun mergeIpv4Ranges(ranges: List<Ipv4CidrRange>): List<Ipv4CidrRange> {
+        val sorted = ranges.sortedBy { it.startLong }
+        val result = mutableListOf<Ipv4CidrRange>()
+        var curStart = sorted[0].startLong
+        var curEnd = sorted[0].endLong
+
+        for (i in 1 until sorted.size) {
+            val next = sorted[i]
+            if (next.startLong <= curEnd + 1L) {
+                if (next.endLong > curEnd) curEnd = next.endLong
+            } else {
+                result.add(Ipv4CidrRange(curStart, curEnd - curStart + 1L))
+                curStart = next.startLong
+                curEnd = next.endLong
+            }
+        }
+        result.add(Ipv4CidrRange(curStart, curEnd - curStart + 1L))
+        return result
+    }
+
+    private fun findIntervalIndex(prefixSums: LongArray, target: Long): Int {
+        var lo = 0
+        var hi = prefixSums.size - 1
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (prefixSums[mid] > target) {
+                hi = mid
+            } else {
+                lo = mid + 1
+            }
+        }
+        return lo
+    }
 
     private fun parseIpv4Cidr(cidr: String): Ipv4CidrRange? {
         return try {
             val parts = cidr.split("/")
             val ipStr = parts[0].trim()
-            val mask = if (parts.size > 1) parts[1].toInt() else 32
+            val mask = if (parts.size > 1) parts[1].trim().toInt().coerceIn(0, 32) else 32
             val ipLong = ipv4ToLong(ipStr)
             val hostBits = 32 - mask
             val totalHosts = if (hostBits >= 31) 1L else (1L shl hostBits)
-            Ipv4CidrRange(ipLong, totalHosts)
+            val networkStart = if (hostBits >= 32) 0L else (ipLong and (0xFFFFFFFFL shl hostBits and 0xFFFFFFFFL))
+            Ipv4CidrRange(networkStart, totalHosts)
         } catch (_: Exception) {
             null
         }

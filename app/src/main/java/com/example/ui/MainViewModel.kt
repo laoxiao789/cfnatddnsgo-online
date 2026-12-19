@@ -328,9 +328,63 @@ class MainViewModel(
         }
     }
 
+    private fun ipMajorPrefix(ip: String): String {
+        return if (ip.contains(":")) {
+            ip.split(":").take(2).joinToString(":")
+        } else {
+            ip.substringBefore(".")
+        }
+    }
+
+    private fun ipSubnetPrefix(ip: String): String {
+        return if (ip.contains(":")) {
+            ip.split(":").take(3).joinToString(":")
+        } else {
+            ip.split(".").take(3).joinToString(".")
+        }
+    }
+
+    /**
+     * Pick lowest-latency matching IPs while spreading across distinct prefixes:
+     * Pass 1: at most 1 IP per /8 (IPv4) or /32 (IPv6).
+     * Pass 2: at most 1 IP per /24 (IPv4) or /48 (IPv6).
+     * Pass 3: fill remaining slots by latency order if pool is small.
+     */
+    private fun selectDiversifiedIps(candidates: List<String>, maxLimit: Int): List<String> {
+        val result = mutableListOf<String>()
+        val usedMajor = mutableSetOf<String>()
+        val usedSubnet = mutableSetOf<String>()
+
+        // Pass 1: distinct major prefix
+        for (ip in candidates) {
+            if (result.size >= maxLimit) return result
+            val major = ipMajorPrefix(ip)
+            val subnet = ipSubnetPrefix(ip)
+            if (ip !in result && usedMajor.add(major)) {
+                usedSubnet.add(subnet)
+                result.add(ip)
+            }
+        }
+        // Pass 2: distinct /24 (or /48)
+        for (ip in candidates) {
+            if (result.size >= maxLimit) return result
+            val subnet = ipSubnetPrefix(ip)
+            if (ip !in result && usedSubnet.add(subnet)) {
+                result.add(ip)
+            }
+        }
+        // Pass 3: fill remaining
+        for (ip in candidates) {
+            if (result.size >= maxLimit) return result
+            if (ip !in result) {
+                result.add(ip)
+            }
+        }
+        return result
+    }
+
     private fun findBestMatchingIps(rule: CfDnsRuleEntity, currentScanResults: List<ScannedIp>, limit: Int): List<String> {
         val filter = rule.coloFilter.trim()
-        val resultList = mutableListOf<String>()
         val maxLimit = limit.coerceAtLeast(1)
 
         // 1. Try matching in current scan results FIRST
@@ -344,15 +398,7 @@ class MainViewModel(
                             ip.region.contains(filter, ignoreCase = true)
                 }
             }
-            for (match in scanMatches) {
-                if (!resultList.contains(match.ip)) {
-                    resultList.add(match.ip)
-                    if (resultList.size >= maxLimit) break
-                }
-            }
-            // If we have current scan results, we strictly use them.
-            // We do NOT fallback to old saved IPs if the current scan didn't find enough.
-            return resultList
+            return selectDiversifiedIps(scanMatches.map { it.ip }, maxLimit)
         }
 
         // 2. Fallback to saved IPs in Room DB ONLY if no scan has been performed yet
@@ -367,15 +413,10 @@ class MainViewModel(
                             ip.region.contains(filter, ignoreCase = true)
                 }
             }
-            for (match in savedMatches) {
-                if (!resultList.contains(match.ip)) {
-                    resultList.add(match.ip)
-                    if (resultList.size >= maxLimit) return resultList
-                }
-            }
+            return selectDiversifiedIps(savedMatches.map { it.ip }, maxLimit)
         }
 
-        return resultList
+        return emptyList()
     }
 
     fun toggleProxy(localPort: Int = 1234) {
