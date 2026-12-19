@@ -64,6 +64,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -85,6 +86,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.ScanConfig
+import com.example.data.network.IpSource
 import com.example.data.model.ScannedIp
 import com.example.service.ScanProgressState
 import com.example.ui.MainViewModel
@@ -108,6 +110,7 @@ fun ScannerScreen(
 ) {
     val context = LocalContext.current
     var showSettings by remember { mutableStateOf(false) }
+    val isRefreshingIps by viewModel.isRefreshingIps.collectAsState()
 
     Column(
         modifier = Modifier
@@ -133,7 +136,9 @@ fun ScannerScreen(
         ) {
             ScanConfigCard(
                 scanConfig = scanConfig,
-                onConfigChange = { viewModel.updateScanConfig(it) }
+                isRefreshingIps = isRefreshingIps,
+                onConfigChange = { viewModel.updateScanConfig(it) },
+                onRefreshIpSource = { viewModel.refreshIpSource() }
             )
         }
 
@@ -379,7 +384,9 @@ fun ScanProgressBar(scanProgress: ScanProgressState) {
 @Composable
 fun ScanConfigCard(
     scanConfig: ScanConfig,
-    onConfigChange: (ScanConfig) -> Unit
+    isRefreshingIps: Boolean,
+    onConfigChange: (ScanConfig) -> Unit,
+    onRefreshIpSource: () -> Unit
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -421,6 +428,52 @@ fun ScanConfigCard(
                         shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2)
                     ) {
                         Text("IPv6")
+                    }
+                }
+            }
+
+            // IP 订阅源选择与强制刷新
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "IP 订阅源",
+                    style = MaterialTheme.typography.bodyMedium.copy(color = OffWhiteText)
+                )
+                val sources = IpSource.entries
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    sources.forEachIndexed { index, source ->
+                        SegmentedButton(
+                            selected = scanConfig.ipSource == source.key,
+                            onClick = { onConfigChange(scanConfig.copy(ipSource = source.key)) },
+                            shape = SegmentedButtonDefaults.itemShape(index = index, count = sources.size)
+                        ) {
+                            Text(source.label, fontSize = 11.sp, maxLines = 1)
+                        }
+                    }
+                }
+                Button(
+                    onClick = onRefreshIpSource,
+                    enabled = !isRefreshingIps,
+                    modifier = Modifier.fillMaxWidth().height(40.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = DarkSlateCard)
+                ) {
+                    if (isRefreshingIps) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = CfOrangePrimary
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("正在更新订阅源...", fontSize = 12.sp, color = OffWhiteText)
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = "Refresh IP Source",
+                            modifier = Modifier.size(16.dp),
+                            tint = CfOrangePrimary
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("立即更新当前订阅源", fontSize = 12.sp, color = OffWhiteText)
                     }
                 }
             }

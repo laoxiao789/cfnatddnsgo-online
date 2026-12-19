@@ -80,7 +80,7 @@ class IpScannerEngine(private val context: Context) {
         val locationsMap = CloudflareLocations.loadLocations()
 
         val isIpv6 = config.ipType == "6"
-        val cidrs = CloudflareCidrs.fetchLocalIps(context, isIpv6)
+        val cidrs = CloudflareCidrs.fetchLocalIps(context, isIpv6, config.ipSource)
 
         _progressState.value = _progressState.value.copy(
             statusMessage = "正在生成目标 IP 地址..."

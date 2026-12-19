@@ -7,18 +7,12 @@ object IpGenerator {
 
     private val random = Random()
 
-    /**
-     * Parse CIDRs or individual IPs from text lines
-     */
     fun parseIpList(content: String): List<String> {
         return content.lines()
             .map { it.trim() }
             .filter { it.isNotEmpty() && !it.startsWith("#") }
     }
 
-    /**
-     * Generate random IPv4 addresses based on CIDR subnet definitions
-     */
     fun getRandomIPv4s(cidrs: List<String>, count: Int = 500): List<String> {
         val ips = mutableSetOf<String>()
         val parsedRanges = cidrs.mapNotNull { parseIpv4Cidr(it) }
@@ -29,15 +23,12 @@ object IpGenerator {
         while (ips.size < count && attempts < maxAttempts) {
             attempts++
             val range = parsedRanges[random.nextInt(parsedRanges.size)]
-            val ipLong = range.startLong + (random.nextLong() and Long.MAX_VALUE) % (range.count)
+            val ipLong = range.startLong + (random.nextLong() and Long.MAX_VALUE) % range.count
             ips.add(longToIpv4(ipLong))
         }
         return ips.toList()
     }
 
-    /**
-     * Generate random IPv6 addresses based on CIDR subnet definitions
-     */
     fun getRandomIPv6s(cidrs: List<String>, count: Int = 300): List<String> {
         val ips = mutableSetOf<String>()
         val validCidrs = cidrs.filter { it.contains(":") }
@@ -48,18 +39,33 @@ object IpGenerator {
         while (ips.size < count && attempts < maxAttempts) {
             attempts++
             val cidr = validCidrs[random.nextInt(validCidrs.size)]
-            val prefix = cidr.substringBefore("/")
-            val parts = prefix.split(":")
-            val p0 = if (parts.isNotEmpty()) parts[0] else "2606"
-            val p1 = if (parts.size > 1) parts[1] else "4700"
-            val r2 = String.format("%x", random.nextInt(0xFFFF))
-            val r3 = String.format("%x", random.nextInt(0xFFFF))
-            val r4 = String.format("%x", random.nextInt(0xFFFF))
-            val r5 = String.format("%x", random.nextInt(0xFFFF))
-            val r6 = String.format("%x", random.nextInt(0xFFFF))
-            val r7 = String.format("%x", random.nextInt(0xFFFF))
-            val ip6 = "$p0:$p1:$r2:$r3:$r4:$r5:$r6:$r7"
-            ips.add(ip6)
+            try {
+                val parts = cidr.split("/")
+                val baseBytes = InetAddress.getByName(parts[0].trim()).address
+                if (baseBytes.size != 16) continue
+                val prefixLen = if (parts.size > 1) parts[1].trim().toInt().coerceIn(0, 128) else 128
+
+                val fullBytes = prefixLen / 8
+                val remBits = prefixLen % 8
+                val addr = baseBytes.copyOf()
+
+                if (remBits > 0 && fullBytes < 16) {
+                    val mask = (0xFF shl (8 - remBits)) and 0xFF
+                    val rnd = random.nextInt(256)
+                    addr[fullBytes] = ((addr[fullBytes].toInt() and mask) or (rnd and mask.inv())).toByte()
+                    for (i in (fullBytes + 1) until 16) {
+                        addr[i] = random.nextInt(256).toByte()
+                    }
+                } else {
+                    for (i in fullBytes until 16) {
+                        addr[i] = random.nextInt(256).toByte()
+                    }
+                }
+
+                ips.add(InetAddress.getByAddress(addr).hostAddress ?: continue)
+            } catch (_: Exception) {
+                continue
+            }
         }
         return ips.toList()
     }
@@ -75,7 +81,7 @@ object IpGenerator {
             val hostBits = 32 - mask
             val totalHosts = if (hostBits >= 31) 1L else (1L shl hostBits)
             Ipv4CidrRange(ipLong, totalHosts)
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             null
         }
     }

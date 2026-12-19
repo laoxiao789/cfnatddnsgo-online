@@ -14,6 +14,7 @@ import com.example.data.model.ScanConfig
 import com.example.data.model.ScanHistoryEntity
 import com.example.data.model.ScannedIp
 import com.example.data.model.ScannedIpEntity
+import com.example.data.network.CloudflareCidrs
 import com.example.service.CloudflareDnsSyncService
 import com.example.service.IpScannerEngine
 import com.example.service.ScanProgressState
@@ -108,7 +109,8 @@ class MainViewModel(
             random = prefs.getBoolean("sc_random", true),
             ipCount = prefs.getInt("sc_ipCount", 2000),
             useTls = prefs.getBoolean("sc_useTls", true),
-            maxPerColo = prefs.getInt("sc_maxPerColo", 10)
+            maxPerColo = prefs.getInt("sc_maxPerColo", 10),
+            ipSource = prefs.getString("sc_ipSource", "MERGED") ?: "MERGED"
         )
     }
 
@@ -125,6 +127,7 @@ class MainViewModel(
             putInt("sc_ipCount", config.ipCount)
             putBoolean("sc_useTls", config.useTls)
             putInt("sc_maxPerColo", config.maxPerColo)
+            putString("sc_ipSource", config.ipSource)
         }.apply()
     }
 
@@ -137,6 +140,30 @@ class MainViewModel(
     fun setAutoSyncEnabled(enabled: Boolean) {
         _isAutoSyncEnabled.value = enabled
         prefs.edit().putBoolean("sc_autoSync", enabled).apply()
+    }
+
+    private val _isRefreshingIps = MutableStateFlow(false)
+    val isRefreshingIps: StateFlow<Boolean> = _isRefreshingIps.asStateFlow()
+
+    fun refreshIpSource() {
+        if (_isRefreshingIps.value) return
+        viewModelScope.launch {
+            _isRefreshingIps.value = true
+            val config = _scanConfig.value
+            val result = CloudflareCidrs.fetchIpsWithMeta(
+                context = context,
+                isIpv6 = config.ipType == "6",
+                ipSourceKey = config.ipSource,
+                forceRefresh = true
+            )
+            _isRefreshingIps.value = false
+            val tip = if (result.fromCache) "（使用缓存）" else "（已在线更新）"
+            Toast.makeText(
+                context,
+                "[${result.sourceLabel}] 共 ${result.cidrs.size} 个网段 $tip",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
     }
 
     fun updateScanConfig(config: ScanConfig) {

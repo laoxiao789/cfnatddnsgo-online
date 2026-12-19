@@ -44,7 +44,8 @@ data class ScanConfig(
     val random: Boolean = true,
     val ipCount: Int = 2000,
     val useTls: Boolean = true,
-    val maxPerColo: Int = 10
+    val maxPerColo: Int = 10,
+    val ipSource: String = "MERGED" // COMMUNITY, OFFICIAL, BGP_ALL, MERGED
 )
 
 /**
